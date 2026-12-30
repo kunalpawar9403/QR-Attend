@@ -1,0 +1,78 @@
+{
+  "info": {
+    "name": "QR Attend - Biometric Face Verification APIs",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Get Face Enrollment Status",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+          { "key": "x-organization-id", "value": "{{organizationId}}" }
+        ],
+        "url": "{{baseUrl}}/face/enrollment/status"
+      }
+    },
+    {
+      "name": "Start Face Enrollment (Consent)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+          { "key": "x-organization-id", "value": "{{organizationId}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"consentVersion\": \"2026.1\",\n  \"accepted\": true,\n  \"isMinor\": false\n}"
+        },
+        "url": "{{baseUrl}}/face/enrollment/start"
+      }
+    },
+    {
+      "name": "Validate QR for Face Session",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+          { "key": "x-organization-id", "value": "{{organizationId}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"token\": \"{{qrToken}}\"\n}"
+        },
+        "url": "{{baseUrl}}/face/qr/validate"
+      }
+    },
+    {
+      "name": "Verify Face & Record Attendance",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+          { "key": "x-organization-id", "value": "{{organizationId}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"verificationSessionId\": \"{{verificationSessionId}}\",\n  \"nonce\": \"{{sessionNonce}}\",\n  \"submittedChallengeNonce\": \"{{challengeNonce}}\",\n  \"framesBase64\": [\"{{syntheticFrame1}}\", \"{{syntheticFrame2}}\"]\n}"
+        },
+        "url": "{{baseUrl}}/face/verify"
+      }
+    },
+    {
+      "name": "Withdraw Biometric Consent",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+          { "key": "x-organization-id", "value": "{{organizationId}}" }
+        ],
+        "url": "{{baseUrl}}/face/consent/withdraw"
+      }
+    }
+  ]
+}

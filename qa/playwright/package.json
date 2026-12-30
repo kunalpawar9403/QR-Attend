@@ -1,0 +1,14 @@
+{
+  "name": "qr-attend-qa-playwright",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Playwright QA test suite source for QR Attend",
+  "scripts": {
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1",
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}

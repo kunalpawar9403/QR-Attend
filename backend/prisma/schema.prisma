@@ -1,0 +1,926 @@
+// ==============================================================================
+// QR Attend - Prisma Schema (Stage 2: Multi-Tenant Database Foundation)
+// ==============================================================================
+// PostgreSQL database with UUID primary keys, UTC timestamps, soft deletion,
+// organization-level tenant isolation, and attendance duplicate prevention.
+// ==============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==============================================================================
+// ENUMS
+// ==============================================================================
+
+enum OrganizationType {
+  CORPORATE
+  SCHOOL
+  COLLEGE
+  COACHING
+  UNIVERSITY
+  TRAINING_CENTER
+  OTHER
+}
+
+enum MembershipStatus {
+  PENDING
+  ACTIVE
+  INVITED
+  SUSPENDED
+  REJECTED
+}
+
+enum RegistrationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum SubjectType {
+  EMPLOYEE
+  STUDENT
+}
+
+enum QrCodeType {
+  STATIC_LOCATION
+  DYNAMIC_SESSION
+  CHECK_IN_OUT
+}
+
+enum QrChallengeStatus {
+  PENDING
+  VERIFIED
+  EXPIRED
+  REVOKED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  LATE
+  ABSENT
+  HALF_DAY
+  EXCUSED
+}
+
+enum AttendanceSource {
+  QR_SCAN
+  MANUAL
+  CORRECTION
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum CorrectionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum SubscriptionPlan {
+  FREE
+  STARTER
+  PRO
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+}
+
+enum FaceEnrollmentStatus {
+  NOT_ENROLLED
+  CONSENT_PENDING
+  ENROLLMENT_PENDING
+  ACTIVE
+  REJECTED
+  REVOKED
+  EXPIRED
+}
+
+enum FaceVerificationSessionStatus {
+  PENDING
+  VERIFIED
+  FAILED
+  EXPIRED
+  CONSUMED
+}
+
+enum FaceAttemptStatus {
+  PASSED
+  FAILED_NO_FACE
+  FAILED_MULTIPLE_FACES
+  FAILED_LOW_QUALITY
+  FAILED_LIVENESS
+  FAILED_MISMATCH
+  FAILED_EXPIRED
+  FAILED_SERVICE_UNAVAILABLE
+}
+
+// ==============================================================================
+// CORE TENANCY & IDENTITY
+// ==============================================================================
+
+model Organization {
+  id          String           @id @default(uuid()) @db.Uuid
+  name        String           @db.VarChar(150)
+  slug        String           @unique @db.VarChar(100)
+  joinCode    String?          @unique @db.VarChar(32)
+  type        OrganizationType @default(CORPORATE)
+  timezone    String           @default("UTC") @db.VarChar(64)
+  settings    Json             @default("{}")
+  isActive    Boolean          @default(true)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime         @updatedAt @db.Timestamptz(6)
+  deletedAt   DateTime?        @db.Timestamptz(6)
+
+  memberships           Membership[]
+  registrationRequests  RegistrationRequest[]
+  roles                 Role[]
+  departments           Department[]
+  classes               Class[]
+  batches               Batch[]
+  employees             Employee[]
+  students              Student[]
+  parents               Parent[]
+  studentParents        StudentParent[]
+  locations             Location[]
+  shifts                Shift[]
+  schedules             Schedule[]
+  qrCodes               QrCode[]
+  qrChallenges          QrChallenge[]
+  attendanceRecords     AttendanceRecord[]
+  leaveRequests         LeaveRequest[]
+  holidays              Holiday[]
+  attendanceCorrections AttendanceCorrection[]
+  notifications         Notification[]
+  auditLogs             AuditLog[]
+  subscription          Subscription?
+  faceEnrollments       FaceEnrollment[]
+  faceConsents          FaceConsent[]
+  faceSessions          FaceVerificationSession[]
+  faceAttempts          FaceVerificationAttempt[]
+
+  @@index([isActive, deletedAt])
+  @@map("organizations")
+}
+
+model User {
+  id               String    @id @default(uuid()) @db.Uuid
+  email            String    @unique @db.VarChar(255)
+  passwordHash     String    @db.VarChar(255)
+  firstName        String    @db.VarChar(100)
+  lastName         String    @db.VarChar(100)
+  phone            String?   @db.VarChar(30)
+  avatarUrl        String?   @db.VarChar(500)
+  isSuperAdmin     Boolean   @default(false)
+  isActive         Boolean   @default(true)
+  activatedAt      DateTime? @db.Timestamptz(6)
+  suspendedAt      DateTime? @db.Timestamptz(6)
+  suspensionReason String?   @db.VarChar(500)
+  lastLoginAt      DateTime? @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt        DateTime? @db.Timestamptz(6)
+
+  memberships             Membership[]
+  registrationRequests    RegistrationRequest[]   @relation("RegistrationApplicant")
+  reviewedRegistrations   RegistrationRequest[]   @relation("RegistrationReviewer")
+  refreshTokens           RefreshToken[]
+  passwordResetTokens     PasswordResetToken[]
+  employees               Employee[]
+  students                Student[]
+  parents                 Parent[]
+  attendanceRecords       AttendanceRecord[]
+  leaveRequests           LeaveRequest[]          @relation("LeaveRequester")
+  reviewedLeaveRequests   LeaveRequest[]          @relation("LeaveReviewer")
+  correctionRequests      AttendanceCorrection[]  @relation("CorrectionRequester")
+  reviewedCorrections     AttendanceCorrection[]  @relation("CorrectionReviewer")
+  notifications           Notification[]
+  auditLogs               AuditLog[]
+  faceEnrollments         FaceEnrollment[]
+  faceConsents            FaceConsent[]
+  faceSessions            FaceVerificationSession[]
+  faceAttempts            FaceVerificationAttempt[]
+
+  @@index([isActive, deletedAt])
+  @@map("users")
+}
+
+model RefreshToken {
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @db.Uuid
+  tokenHash         String    @unique @db.VarChar(255)
+  familyId          String    @db.Uuid
+  expiresAt         DateTime  @db.Timestamptz(6)
+  revokedAt         DateTime? @db.Timestamptz(6)
+  replacedByTokenId String?   @db.Uuid
+  ipAddress         String?   @db.VarChar(64)
+  userAgent         String?   @db.VarChar(500)
+  createdAt         DateTime  @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique @db.VarChar(255)
+  expiresAt DateTime  @db.Timestamptz(6)
+  usedAt    DateTime? @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, usedAt])
+  @@index([expiresAt])
+  @@map("password_reset_tokens")
+}
+
+model Role {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  name           String   @db.VarChar(80)
+  description    String?  @db.VarChar(255)
+  isSystem       Boolean  @default(false)
+  createdAt      DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(6)
+
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  memberships     Membership[]
+  rolePermissions RolePermission[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique @db.VarChar(100)
+  resource    String   @db.VarChar(60)
+  action      String   @db.VarChar(40)
+  description String?  @db.VarChar(255)
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+
+  rolePermissions RolePermission[]
+
+  @@index([resource, action])
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           String   @id @default(uuid()) @db.Uuid
+  roleId       String   @db.Uuid
+  permissionId String   @db.Uuid
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@index([roleId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+model Membership {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @db.Uuid
+  userId         String           @db.Uuid
+  roleId         String           @db.Uuid
+  status         MembershipStatus @default(ACTIVE)
+  joinedAt       DateTime         @default(now()) @db.Timestamptz(6)
+  createdAt      DateTime         @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime         @updatedAt @db.Timestamptz(6)
+  deletedAt      DateTime?        @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role         Role         @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, userId])
+  @@index([organizationId, status, deletedAt])
+  @@index([userId])
+  @@map("memberships")
+}
+
+model RegistrationRequest {
+  id                   String             @id @default(uuid()) @db.Uuid
+  organizationId       String             @db.Uuid
+  userId               String             @db.Uuid
+  requestedSubjectType SubjectType
+  status               RegistrationStatus @default(PENDING)
+  rejectionReason      String?            @db.VarChar(500)
+  reviewedById         String?            @db.Uuid
+  reviewedAt           DateTime?          @db.Timestamptz(6)
+  createdAt            DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime           @updatedAt @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation("RegistrationApplicant", fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy   User?        @relation("RegistrationReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, userId])
+  @@index([organizationId, status])
+  @@index([userId, status])
+  @@map("registration_requests")
+}
+
+// ==============================================================================
+// ORGANIZATIONAL STRUCTURE & PROFILES
+// ==============================================================================
+
+model Department {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  name           String    @db.VarChar(120)
+  code           String    @db.VarChar(40)
+  description    String?   @db.VarChar(255)
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt      DateTime? @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employees    Employee[]
+  classes      Class[]
+  schedules    Schedule[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, deletedAt])
+  @@map("departments")
+}
+
+model Class {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  departmentId   String?   @db.Uuid
+  name           String    @db.VarChar(120)
+  code           String    @db.VarChar(40)
+  academicYear   String?   @db.VarChar(30)
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt      DateTime? @db.Timestamptz(6)
+
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  department        Department?        @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  batches           Batch[]
+  students          Student[]
+  schedules         Schedule[]
+  attendanceRecords AttendanceRecord[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, departmentId, deletedAt])
+  @@map("classes")
+}
+
+model Batch {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  classId        String    @db.Uuid
+  name           String    @db.VarChar(120)
+  code           String    @db.VarChar(40)
+  startDate      DateTime? @db.Date
+  endDate        DateTime? @db.Date
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt      DateTime? @db.Timestamptz(6)
+
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  class             Class              @relation(fields: [classId], references: [id], onDelete: Cascade)
+  students          Student[]
+  schedules         Schedule[]
+  attendanceRecords AttendanceRecord[]
+
+  @@unique([organizationId, classId, code])
+  @@index([organizationId, classId, deletedAt])
+  @@map("batches")
+}
+
+model Employee {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  userId         String    @db.Uuid
+  departmentId   String?   @db.Uuid
+  shiftId        String?   @db.Uuid
+  employeeCode   String    @db.VarChar(50)
+  designation    String?   @db.VarChar(100)
+  hireDate       DateTime? @db.Date
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt      DateTime? @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department   Department?  @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  shift        Shift?       @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, employeeCode])
+  @@unique([organizationId, userId])
+  @@index([organizationId, departmentId, deletedAt])
+  @@map("employees")
+}
+
+model Student {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  userId         String    @db.Uuid
+  classId        String?   @db.Uuid
+  batchId        String?   @db.Uuid
+  studentCode    String    @db.VarChar(50)
+  rollNumber     String?   @db.VarChar(40)
+  enrollmentDate DateTime? @db.Date
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt      DateTime? @db.Timestamptz(6)
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  class          Class?          @relation(fields: [classId], references: [id], onDelete: SetNull)
+  batch          Batch?          @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  studentParents StudentParent[]
+
+  @@unique([organizationId, studentCode])
+  @@unique([organizationId, userId])
+  @@index([organizationId, classId, batchId, deletedAt])
+  @@map("students")
+}
+
+model Parent {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  userId         String    @db.Uuid
+  relationLabel  String?   @db.VarChar(40)
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt      DateTime? @db.Timestamptz(6)
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  studentParents StudentParent[]
+
+  @@unique([organizationId, userId])
+  @@index([organizationId, deletedAt])
+  @@map("parents")
+}
+
+model StudentParent {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  studentId      String   @db.Uuid
+  parentId       String   @db.Uuid
+  isPrimary      Boolean  @default(false)
+  createdAt      DateTime @default(now()) @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  student      Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  parent       Parent       @relation(fields: [parentId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, studentId, parentId])
+  @@index([organizationId, parentId])
+  @@map("student_parents")
+}
+
+// ==============================================================================
+// LOCATIONS, SHIFTS, SCHEDULES & QR ENGINE
+// ==============================================================================
+
+model Location {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  name           String    @db.VarChar(120)
+  code           String    @db.VarChar(40)
+  address        String?   @db.VarChar(255)
+  latitude       Decimal?  @db.Decimal(10, 7)
+  longitude      Decimal?  @db.Decimal(10, 7)
+  radiusMeters   Int       @default(100)
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt      DateTime? @db.Timestamptz(6)
+
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  schedules         Schedule[]
+  qrCodes           QrCode[]
+  attendanceRecords AttendanceRecord[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, deletedAt])
+  @@map("locations")
+}
+
+model Shift {
+  id               String    @id @default(uuid()) @db.Uuid
+  organizationId   String    @db.Uuid
+  name             String    @db.VarChar(100)
+  startTime        String    @db.VarChar(8) // HH:MM:SS
+  endTime          String    @db.VarChar(8) // HH:MM:SS
+  graceMinutes     Int       @default(15)
+  isActive         Boolean   @default(true)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt        DateTime? @db.Timestamptz(6)
+
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employees         Employee[]
+  schedules         Schedule[]
+  attendanceRecords AttendanceRecord[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId, deletedAt])
+  @@map("shifts")
+}
+
+model Schedule {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  name           String    @db.VarChar(120)
+  departmentId   String?   @db.Uuid
+  classId        String?   @db.Uuid
+  batchId        String?   @db.Uuid
+  locationId     String?   @db.Uuid
+  shiftId        String?   @db.Uuid
+  dayOfWeek      Int       // 0 (Sunday) - 6 (Saturday)
+  startTime      String    @db.VarChar(8)
+  endTime        String    @db.VarChar(8)
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt      DateTime? @db.Timestamptz(6)
+
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  department        Department?        @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  class             Class?             @relation(fields: [classId], references: [id], onDelete: SetNull)
+  batch             Batch?             @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  location          Location?          @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  shift             Shift?             @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  qrCodes           QrCode[]
+  attendanceRecords AttendanceRecord[]
+
+  @@index([organizationId, dayOfWeek, deletedAt])
+  @@index([organizationId, departmentId])
+  @@index([organizationId, classId, batchId])
+  @@map("schedules")
+}
+
+model QrCode {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @db.Uuid
+  locationId     String?    @db.Uuid
+  scheduleId     String?    @db.Uuid
+  label          String     @db.VarChar(120)
+  token          String     @unique @db.VarChar(255)
+  type           QrCodeType @default(DYNAMIC_SESSION)
+  expiresAt      DateTime?  @db.Timestamptz(6)
+  isActive       Boolean    @default(true)
+  createdAt      DateTime   @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime   @updatedAt @db.Timestamptz(6)
+  deletedAt      DateTime?  @db.Timestamptz(6)
+
+  organization      Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  location          Location?                 @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  schedule          Schedule?                 @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  challenges        QrChallenge[]
+  attendanceRecords AttendanceRecord[]
+  faceSessions      FaceVerificationSession[]
+
+  @@index([organizationId, isActive, deletedAt])
+  @@index([organizationId, expiresAt])
+  @@map("qr_codes")
+}
+
+model QrChallenge {
+  id             String            @id @default(uuid()) @db.Uuid
+  organizationId String            @db.Uuid
+  qrCodeId       String            @db.Uuid
+  challengeToken String            @unique @db.VarChar(255)
+  nonce          String            @db.VarChar(128)
+  status         QrChallengeStatus @default(PENDING)
+  expiresAt      DateTime          @db.Timestamptz(6)
+  verifiedAt     DateTime?         @db.Timestamptz(6)
+  createdAt      DateTime          @default(now()) @db.Timestamptz(6)
+
+  organization Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  qrCode       QrCode                    @relation(fields: [qrCodeId], references: [id], onDelete: Cascade)
+  faceSessions FaceVerificationSession[]
+
+  @@index([organizationId, qrCodeId, status])
+  @@index([expiresAt])
+  @@map("qr_challenges")
+}
+
+// ==============================================================================
+// ATTENDANCE, LEAVE, HOLIDAYS & CORRECTIONS
+// ==============================================================================
+
+model AttendanceRecord {
+  id                String           @id @default(uuid()) @db.Uuid
+  organizationId    String           @db.Uuid
+  userId            String           @db.Uuid
+  subjectType       SubjectType
+  locationId        String?          @db.Uuid
+  shiftId           String?          @db.Uuid
+  scheduleId        String?          @db.Uuid
+  classId           String?          @db.Uuid
+  batchId           String?          @db.Uuid
+  qrCodeId                  String?          @db.Uuid
+  faceVerificationSessionId String?          @unique @db.Uuid
+  attendanceDate            DateTime         @db.Date
+  /// Composite key ("DEFAULT" or schedule/shift ID) to enforce DB-level duplicate prevention.
+  sessionKey        String           @default("DEFAULT") @db.VarChar(80)
+  checkInAt         DateTime?        @db.Timestamptz(6)
+  checkOutAt        DateTime?        @db.Timestamptz(6)
+  workedMinutes     Int              @default(0)
+  overtimeMinutes   Int              @default(0)
+  breakMinutes      Int              @default(0)
+  lateMinutes       Int              @default(0)
+  isMissingCheckOut Boolean          @default(false)
+  status            AttendanceStatus @default(PRESENT)
+  source            AttendanceSource @default(QR_SCAN)
+  notes             String?          @db.VarChar(500)
+  metadata          Json             @default("{}")
+  createdAt         DateTime         @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime         @updatedAt @db.Timestamptz(6)
+
+  organization Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  location     Location?              @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  shift        Shift?                 @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  schedule     Schedule?              @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  class        Class?                 @relation(fields: [classId], references: [id], onDelete: SetNull)
+  batch        Batch?                 @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  qrCode                  QrCode?                  @relation(fields: [qrCodeId], references: [id], onDelete: SetNull)
+  faceVerificationSession FaceVerificationSession? @relation(fields: [faceVerificationSessionId], references: [id], onDelete: SetNull)
+  corrections             AttendanceCorrection[]
+
+  @@unique([organizationId, userId, attendanceDate, sessionKey])
+  @@index([organizationId, attendanceDate, status])
+  @@index([organizationId, userId, attendanceDate])
+  @@index([organizationId, classId, batchId, attendanceDate])
+  @@map("attendance_records")
+}
+
+model LeaveRequest {
+  id             String      @id @default(uuid()) @db.Uuid
+  organizationId String      @db.Uuid
+  userId         String      @db.Uuid
+  leaveType      String      @db.VarChar(60)
+  startDate      DateTime    @db.Date
+  endDate        DateTime    @db.Date
+  reason         String      @db.VarChar(1000)
+  status         LeaveStatus @default(PENDING)
+  reviewedById   String?     @db.Uuid
+  reviewedAt     DateTime?   @db.Timestamptz(6)
+  reviewNote     String?     @db.VarChar(500)
+  createdAt      DateTime    @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime    @updatedAt @db.Timestamptz(6)
+  deletedAt      DateTime?   @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation("LeaveRequester", fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy   User?        @relation("LeaveReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status, deletedAt])
+  @@index([organizationId, userId, startDate, endDate])
+  @@map("leave_requests")
+}
+
+model Holiday {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  name           String    @db.VarChar(120)
+  date           DateTime  @db.Date
+  isRecurring    Boolean   @default(false)
+  description    String?   @db.VarChar(255)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt      DateTime? @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, date])
+  @@index([organizationId, deletedAt])
+  @@map("holidays")
+}
+
+model AttendanceCorrection {
+  id                 String           @id @default(uuid()) @db.Uuid
+  organizationId     String           @db.Uuid
+  attendanceRecordId String           @db.Uuid
+  requestedById      String           @db.Uuid
+  requestedCheckIn   DateTime?        @db.Timestamptz(6)
+  requestedCheckOut  DateTime?        @db.Timestamptz(6)
+  requestedStatus    AttendanceStatus?
+  reason             String           @db.VarChar(1000)
+  status             CorrectionStatus @default(PENDING)
+  reviewedById       String?          @db.Uuid
+  reviewedAt         DateTime?        @db.Timestamptz(6)
+  reviewNote         String?          @db.VarChar(500)
+  createdAt          DateTime         @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime         @updatedAt @db.Timestamptz(6)
+
+  organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  attendanceRecord AttendanceRecord @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
+  requestedBy      User             @relation("CorrectionRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+  reviewedBy       User?            @relation("CorrectionReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status])
+  @@index([attendanceRecordId])
+  @@map("attendance_corrections")
+}
+
+// ==============================================================================
+// NOTIFICATIONS, AUDIT LOGS & SUBSCRIPTIONS
+// ==============================================================================
+
+model Notification {
+  id             String              @id @default(uuid()) @db.Uuid
+  organizationId String              @db.Uuid
+  userId         String              @db.Uuid
+  channel        NotificationChannel @default(IN_APP)
+  title          String              @db.VarChar(150)
+  body           String              @db.VarChar(1000)
+  isRead         Boolean             @default(false)
+  readAt         DateTime?           @db.Timestamptz(6)
+  metadata       Json                @default("{}")
+  createdAt      DateTime            @default(now()) @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId, isRead])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  actorUserId    String?  @db.Uuid
+  action         String   @db.VarChar(100)
+  entityType     String   @db.VarChar(80)
+  entityId       String?  @db.VarChar(80)
+  ipAddress      String?  @db.VarChar(64)
+  userAgent      String?  @db.VarChar(500)
+  payload        Json     @default("{}")
+  createdAt      DateTime @default(now()) @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actorUser    User?        @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, entityType, createdAt])
+  @@index([organizationId, actorUserId])
+  @@map("audit_logs")
+}
+
+model Subscription {
+  id                 String             @id @default(uuid()) @db.Uuid
+  organizationId     String             @unique @db.Uuid
+  plan               SubscriptionPlan   @default(FREE)
+  status             SubscriptionStatus @default(TRIALING)
+  maxUsers           Int                @default(50)
+  maxLocations       Int                @default(3)
+  currentPeriodStart DateTime           @default(now()) @db.Timestamptz(6)
+  currentPeriodEnd   DateTime?          @db.Timestamptz(6)
+  cancelledAt        DateTime?          @db.Timestamptz(6)
+  createdAt          DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime           @updatedAt @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@map("subscriptions")
+}
+
+
+// ==============================================================================
+// BIOMETRIC FACE ENROLLMENT, CONSENT & VERIFICATION (STAGE 11)
+// ==============================================================================
+
+model FaceEnrollment {
+  id                   String               @id @default(uuid()) @db.Uuid
+  organizationId       String               @db.Uuid
+  userId               String               @db.Uuid
+  encryptedTemplate    String?              @db.Text
+  encryptionIv         String?              @db.VarChar(64)
+  encryptionAuthTag    String?              @db.VarChar(64)
+  encryptionKeyVersion String               @default("v1") @db.VarChar(32)
+  modelVersion         String               @default("arcface-r100-v1") @db.VarChar(64)
+  status               FaceEnrollmentStatus @default(NOT_ENROLLED)
+  consentVersion       String?              @db.VarChar(32)
+  consentedAt          DateTime?            @db.Timestamptz(6)
+  enrolledAt           DateTime?            @db.Timestamptz(6)
+  revokedAt            DateTime?            @db.Timestamptz(6)
+  expiresAt            DateTime?            @db.Timestamptz(6)
+  createdAt            DateTime             @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime             @updatedAt @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([organizationId, status])
+  @@map("face_enrollments")
+}
+
+model FaceConsent {
+  id                  String    @id @default(uuid()) @db.Uuid
+  organizationId      String    @db.Uuid
+  userId              String    @db.Uuid
+  consentVersion      String    @db.VarChar(32)
+  isMinor             Boolean   @default(false)
+  guardianName        String?   @db.VarChar(150)
+  guardianEmail       String?   @db.VarChar(255)
+  consentedAt         DateTime  @default(now()) @db.Timestamptz(6)
+  withdrawnAt         DateTime? @db.Timestamptz(6)
+  deletionRequestedAt DateTime? @db.Timestamptz(6)
+  deletedAt           DateTime? @db.Timestamptz(6)
+  ipAddress           String?   @db.VarChar(64)
+  userAgent           String?   @db.VarChar(500)
+  createdAt           DateTime  @default(now()) @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId, withdrawnAt])
+  @@map("face_consents")
+}
+
+model FaceVerificationSession {
+  id                String                        @id @default(uuid()) @db.Uuid
+  organizationId    String                        @db.Uuid
+  userId            String                        @db.Uuid
+  qrCodeId          String                        @db.Uuid
+  qrChallengeId     String?                       @db.Uuid
+  nonce             String                        @db.VarChar(128)
+  livenessChallenge Json                          @default("{}")
+  status            FaceVerificationSessionStatus @default(PENDING)
+  expiresAt         DateTime                      @db.Timestamptz(6)
+  consumedAt        DateTime?                     @db.Timestamptz(6)
+  attemptCount      Int                           @default(0)
+  maxAttempts       Int                           @default(3)
+  createdAt         DateTime                      @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime                      @updatedAt @db.Timestamptz(6)
+
+  organization     Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user             User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  qrCode           QrCode                    @relation(fields: [qrCodeId], references: [id], onDelete: Cascade)
+  qrChallenge      QrChallenge?              @relation(fields: [qrChallengeId], references: [id], onDelete: SetNull)
+  attendanceRecord AttendanceRecord?
+  attempts         FaceVerificationAttempt[]
+
+  @@unique([nonce])
+  @@index([organizationId, userId, status])
+  @@index([expiresAt])
+  @@map("face_verification_sessions")
+}
+
+model FaceVerificationAttempt {
+  id                    String            @id @default(uuid()) @db.Uuid
+  organizationId        String            @db.Uuid
+  userId                String            @db.Uuid
+  verificationSessionId String            @db.Uuid
+  status                FaceAttemptStatus
+  failureReasonCode     String?           @db.VarChar(64)
+  livenessResult        String?           @db.VarChar(64)
+  protectionLevel       String            @default("INTERNAL_PAD_V1") @db.VarChar(64)
+  modelVersion          String            @db.VarChar(64)
+  createdAt             DateTime          @default(now()) @db.Timestamptz(6)
+
+  organization        Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user                User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verificationSession FaceVerificationSession @relation(fields: [verificationSessionId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId, createdAt])
+  @@index([verificationSessionId])
+  @@map("face_verification_attempts")
+}
